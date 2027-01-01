@@ -40,8 +40,8 @@ except Exception as _exc:  # pragma: no cover - 仅在缺少 tkinter 的机器�
     _TK_IMPORT_ERROR = _exc
 
 APP_NAME = "ShotSnap"
-AUTHOR = "默蠡（Mo Li）"
-VERSION = "1.2.1"
+AUTHOR = "默蠡（moli757）"
+VERSION = "1.2.2"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 

@@ -1,18 +1,18 @@
 {
   "name": "ShotSnap",
-  "version": "1.2.1",
-  "tag": "v1.2.1",
-  "build_time_utc": "2027-01-01T18:49:33+00:00",
+  "version": "1.2.2",
+  "tag": "v1.2.2",
+  "build_time_utc": "2027-01-01T19:20:52+00:00",
   "build_platform": "Windows-11-10.0.22631-SP0",
   "build_python": "3.13.5",
   "pyinstaller": "6.22.3",
   "artifact": {
     "path": "dist/ShotSnap.exe",
-    "size_bytes": 10500353,
-    "sha256": "a4f70434842a9f40a6aa4c829085d7a1c24aabc4b442bf720c3bee005fe2b303"
+    "size_bytes": 10500780,
+    "sha256": "c9cf8342595d2aea28f83722ebf1abf0548645bafc5ee264792211fa2bde8ae4"
   },
   "source_sha256": {
-    "shotsnap.py": "409819b28833851148e854a727432f0daa8789f4a6392b4ba6de5af98a3be8ab",
+    "shotsnap.py": "046b74895fa69fd15fefaf0b0843f4cf050877cff8005664c9c7ad6432293501",
     "assets/icon.ico": "8f030e8ebe3e615a741c2b31cf282cce4a9383c82c8c79a2a75b5a1a97915bbf"
   },
   "options": [

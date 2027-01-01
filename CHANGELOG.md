@@ -3,16 +3,27 @@
 本文件记录 ShotSnap 各版本的变更。版本号采用语义化版本（`MAJOR.MINOR.PATCH`），
 发布版本与 Git 标签一一对应（`vX.Y.Z`）。日期均为本地日期。
 
+## [1.2.2] - 2027-01-02
+
+作者署名更正版（PATCH）。
+
+### 变更
+
+- 作者署名统一更正为 **默蠡（moli757）**：功能说明弹窗与 `AUTHOR` 常量、`LICENSE` 版权行、README、正式交付文档、测试断言及 exe 版本资源 `LegalCopyright` 全部同步。
+- 版本号升级至 `1.2.2`：重建 `dist/ShotSnap.exe`、`dist/ShotSnap-v1.2.2-source.zip`、`dist/BUILD_INFO.json` 与 `SHA256SUMS.txt`；35 项测试回归通过。
+- 已发布的历史标签 `v1.2.1` 及其 Release 附件保持不可变（其中为旧署名拼写），其 Release 说明已添加更正提示并指向 `v1.2.2`；`master` 默认分支、`v1.2.2` 标签与 Release 为最新更正版本。
+
 ## [1.2.1] - 2027-01-02
+（历史说明：v1.2.1 原始发布使用旧署名拼写，v1.2.2 起统一更正为“默蠡（moli757）”。）
 
 文档与署名补丁版（PATCH）。
 
 ### 变更
 
-- 点击标题旁版本号弹出的“功能说明”新增作者署名：**作者：默蠡（Mo Li）**；源码新增 `AUTHOR = "默蠡（Mo Li）"` 常量并在 `_show_about` 文本中使用。
+- 点击标题旁版本号弹出的“功能说明”新增作者署名：**作者：默蠡（moli757）**；源码新增 `AUTHOR = "默蠡（moli757）"` 常量并在 `_show_about` 文本中使用。
 - 版本号升级至 `1.2.1`：`VERSION`、`shotsnap.py`、exe 版本资源、`BUILD_INFO.json`、源码归档 `ShotSnap-v1.2.1-source.zip` 同步更新。
 - 测试 `T18` 增加作者署名断言（测试总数仍为 35 项）；README、交付说明书、质量核查与评估报告同步更新；功能行为与 v1.2.0 一致。
-- 新增 `LICENSE`（MIT License，版权署名“默蠡（Mo Li）”），README 增加许可证说明；源码归档包含 `LICENSE`（18 个文件）；关闭质量项 QA-20（许可证落地）。
+- 新增 `LICENSE`（MIT License，版权署名“默蠡（moli757）”），README 增加许可证说明；源码归档包含 `LICENSE`（18 个文件）；关闭质量项 QA-20（许可证落地）。
 
 ## [1.2.0] - 2027-01-02
 

@@ -57,6 +57,7 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertIn("prodvers=(2, 3, 4, 0)", text)
             self.assertIn("StringStruct('FileVersion', '2.3.4')", text)
             self.assertIn("StringStruct('ProductVersion', '2.3.4')", text)
+            self.assertIn("StringStruct('LegalCopyright', 'Copyright (c) 2027 默蠡（moli757）')", text)
 
     def test_changelog_covers_version(self):
         version = s.VERSION

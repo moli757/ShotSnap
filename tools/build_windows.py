@@ -83,7 +83,7 @@ VSVersionInfo(
         StringStruct('FileDescription', 'ShotSnap portable screenshot tool'),
         StringStruct('FileVersion', '{version}'),
         StringStruct('InternalName', 'ShotSnap'),
-        StringStruct('LegalCopyright', ''),
+        StringStruct('LegalCopyright', 'Copyright (c) 2027 默蠡（moli757）'),
         StringStruct('OriginalFilename', 'ShotSnap.exe'),
         StringStruct('ProductName', 'ShotSnap'),
         StringStruct('ProductVersion', '{version}')
