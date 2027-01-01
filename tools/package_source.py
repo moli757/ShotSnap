@@ -11,7 +11,6 @@ SHA256SUMS.txt（清单在归档生成之后计算，避免自引用）。
 
 from __future__ import annotations
 
-import sys
 import zipfile
 from pathlib import Path
 

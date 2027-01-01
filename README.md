@@ -1,6 +1,6 @@
-# ShotSnap 截图（v1.1.0）
+# ShotSnap 截图（v1.2.0）
 
-绿色免安装的单文件截图工具：**全屏、当前窗口、区域框选**，自动保存为 PNG 到本地，不联网。
+绿色免安装的单文件截图工具：**全屏（合成图 + 各显示器单独一份）、当前窗口、区域框选**，自动保存为 PNG 到本地，不联网。
 Windows 下只调用系统 GDI；Linux X11 下只调用系统自带的 libX11；运行时没有第三方依赖、不需要安装程序。
 
 > 正式交付文档：**[交付说明书](docs/交付说明书.md)** ｜ **[质量核查与评估报告](docs/质量核查与评估报告.md)** ｜ **[变更记录](CHANGELOG.md)**
@@ -9,7 +9,7 @@ Windows 下只调用系统 GDI；Linux X11 下只调用系统自带的 libX11；
 
 | 文件 | 说明 |
 | --- | --- |
-| `dist/ShotSnap.exe` | Windows 绿色版（64 位单文件，约 10 MB，无需安装 Python；面向 Windows 10/11、Windows Server 2016 及以上桌面体验版） |
+| `dist/ShotSnap.exe` | Windows 绿色版 v1.2.0（64 位单文件，约 10 MB，无需安装 Python；面向 Windows 10/11、Windows Server 2016 及以上桌面体验版） |
 | `shotsnap.py` | 完整源码（单文件，Python 3.8+，Windows / Linux 通用，仅标准库） |
 | `shotsnap.sh` | Linux 启动脚本（`chmod +x shotsnap.sh` 后可直接运行） |
 | `VERSION`、`CHANGELOG.md` | 单一版本源与变更记录 |
@@ -17,7 +17,7 @@ Windows 下只调用系统 GDI；Linux X11 下只调用系统自带的 libX11；
 | `docs/交付说明书.md` | 成果说明、交付范围、使用说明、验证结果、版本管理、源码对应关系 |
 | `docs/质量核查与评估报告.md` | 逐项核查、问题分级、影响范围、残余风险与改进建议 |
 | `tools/build_windows.py`、`tools/release_manifest.py`、`tools/package_source.py`、`requirements-build.txt` | Windows 打包（含 exe 版本资源）、发布校验清单生成、源码归档工具 |
-| `tests/test_shotsnap.py`、`tests/test_release.py` | 自动化测试（标准库 `unittest`） |
+| `tests/test_shotsnap.py`、`tests/test_release.py` | 自动化测试（标准库 `unittest`，共 35 项） |
 | `assets/icon.ico`、`assets/icon.png` | 程序图标 |
 
 ## 快速开始
@@ -47,24 +47,27 @@ python3 shotsnap.py
 chmod +x shotsnap.sh && ./shotsnap.sh --out ~/Pictures/ShotSnap
 ```
 
-- **X11（Xorg）会话**：直接调用 `libX11.so.6` 抓屏，不需要 `scrot`、ImageMagick 等额外工具，也不要求开启窗口合成器。
+- **X11（Xorg）会话**：直接调用 `libX11.so.6` 抓屏，不需要 `scrot`、ImageMagick 等额外工具，也不要求开启窗口合成器。全屏截图时为每个显示器单独另存一份，需要 `xrandr`（`--listmonitors`，退回 `--query`）；缺少 `xrandr` 时退化为整屏一份 `_display1.png`。
 - **Wayland 会话**：自动调用系统已有的截图工具，按以下顺序探测：
   - 全屏：`gnome-screenshot -f` → `spectacle -b -n -f -o` → `grim` → `scrot -o` → `import -window root`
   - 当前窗口：`gnome-screenshot -w -f` → `spectacle -b -n -a -o`
   - 区域：`gnome-screenshot -a -f` → `spectacle -b -n -r -o` → `grim` + `slurp` → `scrot -s -o` → `import`
   - 没有任何可用工具时，启动即弹出中文说明，提示安装工具或改用 Xorg 会话。
+  - Wayland 下全屏目前只保存合成图，不自动拆分单屏文件（见已知限制）。
 - 中文界面需要系统有中文字体（如 `fonts-noto-cjk`）。
 
 ## 使用说明
 
 | 操作 | 快捷键 | 行为 |
 | --- | --- | --- |
-| 全屏截图 | `F1` | 抓取**所有显示器拼成的整个虚拟桌面**（不是只抓主屏） |
+| 全屏截图 | `F1` | 抓取**所有显示器拼成的整个虚拟桌面**为一张合成图，并**为每个显示器分别另存一份单屏截图**（`_display1.png`、`_display2.png`…，主显示器为 `_display1`） |
 | 当前窗口 | `F2` | 抓取切回本程序之前那个活动窗口（含标题栏，按实际可见范围裁切） |
 | 区域截图 | `F3` | 主窗口隐藏后进入全屏框选：按住左键拖动，松开即截；`Esc` 或右键取消；只点一下不拖不会误截 |
+| 版本号 `v1.2.0` | — | 位于标题“ShotSnap 截图”右侧，字号为标题的 0.5 倍；**点击弹出简要功能说明** |
 
+- **全屏输出示例**（双显示器）：`ShotSnap_20270102_022442.png`（3360×1080 合成图）、`ShotSnap_20270102_022442_display1.png`（1920×1080 主屏）、`ShotSnap_20270102_022442_display2.png`（1440×900 副屏）。单显示器环境同样会另存一份 `_display1.png`。单屏文件从同一次合成抓取中裁剪，保证与合成图同一时刻、内容严格对应；某张单屏写入失败时保留已保存的合成图/单屏文件，并弹窗提示失败序号。
 - **截图延迟**：“立即 / 1 秒 / 3 秒 / 5 秒”。选了延迟后主窗口立即隐藏，倒计时结束再截。
-- **自动保存**：每次截图后写入保存目录，界面显示绿色状态（如 `区域截图已保存 · 800 × 600`）和缩略预览。
+- **自动保存**：每次截图后写入保存目录，界面显示绿色状态（如 `全屏已保存 · 3360×1080 · 单屏 2 张` 或 `区域截图已保存 · 800 × 600`）和缩略预览。
 - **另存为…**：只输出 PNG；扩展名不是 `.png` 时会自动归一化（如 `photo.jpg` → `photo.png`），覆盖已有文件前先确认；默认打开当前截图所在目录。
 - **打开文件夹 / 更改…**：打开最近截图目录；更换自动保存目录前会先探测是否可写。
 - 框选界面：其余区域变暗，选区用亮蓝边框 + 四角手柄标出，实时显示 `宽 × 高`；支持跨任意多块显示器、负坐标显示器（主屏左侧/上方）及不同 DPI 的混合缩放。
@@ -73,14 +76,16 @@ chmod +x shotsnap.sh && ./shotsnap.sh --out ~/Pictures/ShotSnap
 
 ## 多显示器、分辨率与缩放
 
-- **Windows**：进程设置为 `PerMonitorV2`（打包 exe 已实测确认），坐标全部使用物理像素；虚拟桌面边界取 `SM_XVIRTUALSCREEN / SM_YVIRTUALSCREEN / SM_CXVIRTUALSCREEN / SM_CYVIRTUALSCREEN`，主屏左侧/上方的负坐标显示器也能正确框选。窗口边界优先用 DWM 扩展边框，失败退回 `GetWindowRect`。
-- **界面缩放**：按系统 DPI 整体缩放字体、间距、卡片和预览区，并按主屏工作区自动限幅（如 1366×768 开 150% 时自动收小）。Linux 按 Tk 的 Xft DPI 缩放。
-- **分辨率变化**：每次截图重新读取桌面/根窗口尺寸，不缓存旧分辨率。
-- 不同高度显示器拼接时，全屏截图中空白区域为黑色，是 Windows 虚拟桌面的正常表现；截图默认不包含鼠标指针。
+- **Windows**：进程设置为 `PerMonitorV2`（打包 exe 已实测确认），坐标全部使用物理像素；合成图用虚拟桌面边界一次抓取，单屏文件用 `EnumDisplayMonitors` + `GetMonitorInfoW` 枚举每台显示器的物理矩形后从合成图裁剪。主屏左侧/上方的负坐标显示器也能正确框选与拆分。
+- **Linux X11**：合成图取根窗口；单屏矩形来自 `xrandr --listmonitors`（失败退回 `xrandr --query` 中已连接且有几何信息的输出）。没有 `xrandr` 时只能退化为整个根窗口一份。
+- **界面缩放**：按系统 DPI 整体缩放字体、间距、标题版本号（版本号像素字号恒为标题的一半）、卡片和预览区，并按主屏工作区自动限幅（如 1366×768 开 150% 时自动收小）。Linux 按 Tk 的 Xft DPI 缩放。
+- **分辨率变化**：每次截图重新读取桌面/根窗口尺寸和显示器列表，不缓存旧布局。
+- 不同高度显示器拼接时，合成图中空白区域为黑色，是虚拟桌面的正常表现；单屏文件只包含各自显示器区域。截图默认不包含鼠标指针。
 
 ## 异常与权限处理
 
 - **保存失败**（无权限、目录被删、目标是文件、磁盘满等）：中文错误框说明原因，截图保留在内存中，可立即点“另存为…”换位置。
+- **单屏保存部分失败**：合成图与已成功单屏文件保留；弹窗“单屏截图保存失败”并提示第几张失败；状态行变红提示。
 - **默认目录不可写**：依次尝试 `程序目录/screenshots` → `~/Pictures/ShotSnap` → 系统临时目录，选定前做真实写入探测。
 - **抓屏失败**：`BitBlt` 失败带错误码提示（`CAPTUREBLT` 失败会自动重试一次）；全黑画面识别为锁屏/UAC/远程断开/Session 0 等异常并拒绝保存黑图；窗口被销毁、最小化、不可见、位于屏幕外都有对应提示；X11 `XGetImage` 失败或 `DISPLAY` 无法连接有明确文案；Wayland 缺工具时给出安装建议。
 - **全局兜底**：所有截图入口外层 `try/except`，未预期异常显示错误框，不静默崩溃；写入采用临时文件 + `os.replace` 原子替换。
@@ -91,8 +96,7 @@ chmod +x shotsnap.sh && ./shotsnap.sh --out ~/Pictures/ShotSnap
 # 运行全部测试（Windows 需带 tkinter 的 Python，例如 python 3.13）
 python -m unittest discover -s tests -v
 
-# 接口逻辑单测可脱离真实桌面运行；LinuxLiveTests 在 Linux X11 会话下自动执行真实抓屏检查
-# 重新打包 Windows 单文件 exe（会写入版本资源与 dist/BUILD_INFO.json）
+# 重新打包 Windows 单文件 exe（写入版本资源与 dist/BUILD_INFO.json）
 python -m pip install -r requirements-build.txt
 python tools/build_windows.py
 
@@ -102,23 +106,25 @@ python tools/release_manifest.py
 python tools/release_manifest.py --check
 ```
 
-自动化测试当前结果、手工端到端验收记录与已知未实测项见交付说明书第 5 章。
+自动化测试当前结果、端到端验收记录与已知未实测项见交付说明书第 5 章。
 
-## 验证摘要（v1.1.0，Windows 11 双屏 3360×1080）
+## 验证摘要（v1.2.0，Windows 11 双屏 3360×1080）
 
-- 打包 exe 实测：`PerMonitorV2 = True`；exe 文件属性 `FileVersion = ProductVersion = 1.1.0`。
-- 全屏 3360×1080；当前窗口（独立 500×300 四色窗口）得到 502×332，四象限颜色完全一致；跨屏区域 800×400 精确；`Esc` 取消不产生文件；`F1` 生效；`--out` 不可写时启动提示并回退。
-- 自动化测试 29 项：28 项通过，1 项 Linux 实时用例在 Windows 上按预期跳过（真实 Linux 桌面仍待目标环境验收）。
+- 打包 exe 实测：`PerMonitorV2 = True`；exe 文件属性 `FileVersion = ProductVersion = 1.2.0`。
+- 版本号交互：点击标题旁 `v1.2.0` 弹出“ShotSnap v1.2.0 · 功能说明”；字体像素字号实测为标题的 0.5 倍。
+- 全屏：点击“全屏截图”与 `F1` 均生成 3 个文件——合成图 3360×1080、`_display1.png` 1920×1080、`_display2.png` 1440×900；两张单屏与合成图对应区域逐像素一致。
+- 当前窗口（独立 500×300 四色窗口）502×332 四象限颜色精确；跨屏区域 800×400 且不产生单屏文件；`Esc` 取消不产生文件；`--out` 不可写启动提示并回退；中文带空格目录默认保存 3 个文件。
+- 自动化测试 35 项：34 项通过，1 项 Linux 实时用例在 Windows 上按预期跳过（真实 Linux 桌面仍待目标环境验收）。
 
 ## 版本管理
 
 - 单一版本源：`VERSION`（与 `shotsnap.py` 的 `VERSION`、exe 版本资源、`CHANGELOG.md`、`dist/BUILD_INFO.json` 一致）。
-- Git 历史：`v1.0.0`（首次交付基线）→ `v1.1.0`（质量核查与正式交付版）；版本与标签对应关系、提交流程见 [交付说明书第 6 章](docs/交付说明书.md) 与 [CHANGELOG.md](CHANGELOG.md)。
+- Git 历史：`v1.0.0`（首次交付基线）→ `v1.1.0`（质量核查与正式交付）→ `v1.2.0`（全屏单屏拆分、标题版本号与功能说明）；流程见 [交付说明书第 6 章](docs/交付说明书.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 已知限制（摘要）
 
 - 锁屏、UAC 安全桌面、已断开的远程桌面、Session 0 服务会话受系统限制无法截图；DRM 保护内容/独占全屏游戏可能为黑块。
 - 当前窗口截取屏幕上实际可见的矩形区域，遮挡物会一并截入。
-- Wayland 能力取决于系统已装工具；仅 `grim` 时无法截当前窗口。
+- Wayland 全屏只保存合成图，不拆分单屏文件；仅 `grim` 时无法截当前窗口；X11 缺少 `xrandr` 时单屏拆分退化为整屏一份。
 - 仅输出 PNG，不支持 JPG、剪贴板复制、标注、长截图、系统托盘、全局热键（`F1/F2/F3` 仅在主窗口前台时生效）。
 - Linux 未打包独立二进制，目标机器需 Python 3.8+ 与 Tk 8.6；真实 Linux 桌面与 Windows Server 未在本构建环境实测。

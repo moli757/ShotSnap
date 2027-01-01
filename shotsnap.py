@@ -40,7 +40,7 @@ except Exception as _exc:  # pragma: no cover - 仅在缺少 tkinter 的机器�
     _TK_IMPORT_ERROR = _exc
 
 APP_NAME = "ShotSnap"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 
@@ -311,6 +311,15 @@ if IS_WIN:
     class _BITMAPINFO(ctypes.Structure):
         _fields_ = [("bmiHeader", _BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
 
+    class _MONITORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD),
+        ]
+
+    _MONITORENUMPROC = ctypes.WINFUNCTYPE(
+        wintypes.BOOL, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, wintypes.LPARAM)
+
     def _proto(dll, name, restype, argtypes):
         fn = getattr(dll, name)
         fn.restype = restype
@@ -342,6 +351,10 @@ if IS_WIN:
     _DeleteObject = _proto(_gdi32, "DeleteObject", wintypes.BOOL, [ctypes.c_void_p])
     _DeleteDC = _proto(_gdi32, "DeleteDC", wintypes.BOOL, [ctypes.c_void_p])
     _GetDeviceCaps = _proto(_gdi32, "GetDeviceCaps", ctypes.c_int, [ctypes.c_void_p, ctypes.c_int])
+    _EnumDisplayMonitors = _proto(_user32, "EnumDisplayMonitors", wintypes.BOOL,
+                                  [ctypes.c_void_p, ctypes.c_void_p, _MONITORENUMPROC, wintypes.LPARAM])
+    _GetMonitorInfoW = _proto(_user32, "GetMonitorInfoW", wintypes.BOOL,
+                              [ctypes.c_void_p, ctypes.c_void_p])
     _DwmGetWindowAttribute = _proto(_dwmapi, "DwmGetWindowAttribute", ctypes.c_long,
                                     [ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD])
     _DwmSetWindowAttribute = _proto(_dwmapi, "DwmSetWindowAttribute", ctypes.c_long,
@@ -382,6 +395,7 @@ if IS_WIN:
     class WindowsBackend:
         name = "Windows GDI"
         native = True
+        per_monitor = True
 
         _SHELL_CLASSES = {
             "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
@@ -411,6 +425,30 @@ if IS_WIN:
         def primary_rect(self):
             w, h = _GetSystemMetrics(0), _GetSystemMetrics(1)
             return (0, 0, max(1, w), max(1, h))
+
+        def monitors(self):
+            """枚举活动显示器（物理像素矩形）；主显示器排第一，其余按 y、x 排序。"""
+            found = []
+
+            def _collect(hmon, _hdc, _lprc, _lparam):
+                info = _MONITORINFO()
+                info.cbSize = ctypes.sizeof(_MONITORINFO)
+                if _GetMonitorInfoW(hmon, ctypes.byref(info)):
+                    r = info.rcMonitor
+                    w, h = r.right - r.left, r.bottom - r.top
+                    if w > 0 and h > 0:
+                        primary = 1 if (info.dwFlags & 1) else 0  # MONITORINFOF_PRIMARY
+                        found.append((0 if primary else 1, r.top, r.left, len(found), r.left, r.top, w, h))
+                return True
+
+            try:
+                _EnumDisplayMonitors(None, None, _MONITORENUMPROC(_collect), 0)
+            except Exception:
+                found = []
+            if not found:
+                return [self.virtual_rect()]
+            found.sort(key=lambda m: (m[0], m[1], m[2], m[3]))
+            return [(m[4], m[5], m[6], m[7]) for m in found]
 
         def work_area(self):
             rect = wintypes.RECT()
@@ -626,12 +664,48 @@ class _XWindowAttributes(ctypes.Structure):
     ]
 
 
+def parse_xrandr_monitors(text):
+    """解析 `xrandr --listmonitors` 输出为 [(x, y, w, h)]；主显示器在前，其余按 y、x 排序。"""
+    found = []
+    for idx, line in enumerate((text or "").splitlines()):
+        m = re.search(r"(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", line)
+        if not m:
+            continue
+        w, h, x, y = (int(v) for v in m.groups())
+        if w <= 0 or h <= 0:
+            continue
+        primary = "*" in line[:m.start()]
+        found.append((0 if primary else 1, y, x, idx, x, y, w, h))
+    found.sort(key=lambda r: (r[0], r[1], r[2], r[3]))
+    return [(r[4], r[5], r[6], r[7]) for r in found]
+
+
+def parse_xrandr_query_screens(text):
+    """兜底解析 `xrandr --query` 中已连接且有几何信息的输出为 [(x, y, w, h)]。"""
+    found = []
+    for idx, line in enumerate((text or "").splitlines()):
+        parts = line.split()
+        if not parts or "connected" not in parts:
+            continue
+        m = re.search(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", line)
+        if not m:
+            continue
+        w, h, x, y = (int(v) for v in m.groups())
+        if w <= 0 or h <= 0:
+            continue
+        primary = "primary" in parts
+        found.append((0 if primary else 1, y, x, idx, x, y, w, h))
+    found.sort(key=lambda r: (r[0], r[1], r[2], r[3]))
+    return [(r[4], r[5], r[6], r[7]) for r in found]
+
+
 if IS_LINUX:
     _XErrHandler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
 
     class X11Backend:
         name = "Linux X11"
         native = True
+        per_monitor = True
 
         def __init__(self):
             libname = ctypes.util.find_library("X11") or "libX11.so.6"
@@ -723,23 +797,23 @@ if IS_LINUX:
             finally:
                 self.xlib.XFree(data)
 
-        def _primary_rect_guess(self):
-            # 优先用 xrandr 找到主显示器；没有 xrandr 时退回整个根窗口
+        def _xrandr_monitors(self):
+            """用 xrandr 枚举当前启用的显示器；优先 --listmonitors，退回 --query。"""
             exe = shutil.which("xrandr")
-            if exe:
-                try:
-                    out = subprocess.run([exe, "--query"], capture_output=True, text=True, timeout=3).stdout
-                    for line in out.splitlines():
-                        parts = line.split()
-                        if "connected" in parts and "primary" in parts:
-                            m = re.search(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", line)
-                            if m:
-                                w, h, px, py = (int(v) for v in m.groups())
-                                if w > 0 and h > 0:
-                                    return (px, py, w, h)
-                except Exception:
-                    pass
-            return (0, 0, self._rw, self._rh)
+            if not exe:
+                return []
+            try:
+                res = subprocess.run([exe, "--listmonitors"], capture_output=True, text=True, timeout=3)
+                mons = parse_xrandr_monitors(res.stdout)
+                if mons:
+                    return mons
+            except Exception:
+                pass
+            try:
+                res = subprocess.run([exe, "--query"], capture_output=True, text=True, timeout=3)
+                return parse_xrandr_query_screens(res.stdout)
+            except Exception:
+                return []
 
         # ---- 几何 ---------------------------------------------------------
         def virtual_rect(self):
@@ -749,8 +823,17 @@ if IS_LINUX:
                 self._rw, self._rh = attrs.width, attrs.height
             return (0, 0, self._rw, self._rh)
 
+        def monitors(self):
+            self.virtual_rect()
+            mons = self._xrandr_monitors()
+            if mons:
+                return mons
+            # 缺少 xrandr 或其输出无法解析时，只能把整个根窗口当作一个“显示器”
+            return [(0, 0, self._rw, self._rh)]
+
         def primary_rect(self):
-            return self._primary_rect_guess()
+            mons = self._xrandr_monitors()
+            return mons[0] if mons else (0, 0, self._rw, self._rh)
 
         def work_area(self):
             return self.primary_rect()
@@ -836,6 +919,7 @@ class ToolBackend:
 
     name = "Linux 截图工具"
     native = False
+    per_monitor = False
 
     def __init__(self):
         self.tools = {}
@@ -978,6 +1062,14 @@ class Fonts:
         key = (round(pt, 2), bool(bold))
         if key not in self._cache:
             px = max(8, int(round(pt * 96.0 / 72.0 * self.scale)))
+            self._cache[key] = tkfont.Font(family=self.family, size=-px, weight="bold" if bold else "normal")
+        return self._cache[key]
+
+    def px(self, px: int, bold: bool = False):
+        """按物理像素字号取字体（负数字号），用于需要精确比例的场景。"""
+        px = max(8, int(px))
+        key = ("px", px, bool(bold))
+        if key not in self._cache:
             self._cache[key] = tkfont.Font(family=self.family, size=-px, weight="bold" if bold else "normal")
         return self._cache[key]
 
@@ -1162,6 +1254,7 @@ class App:
         self.last_image = None  # Shot 或 None（工具后端直接产出文件）
         self.last_file = None
         self.last_path = None
+        self.last_extra_paths = []  # 全屏截图时各单显示器的另存文件
         self._preview_photo = None
         self._closed = False
 
@@ -1200,6 +1293,21 @@ class App:
             return
         try:
             messagebox.showwarning("保存目录已调整", self._startup_notice, parent=self.root)
+        except tk.TclError:
+            pass
+
+    def _show_about(self):
+        """点击标题旁的版本号时弹出简要功能说明。"""
+        text = (
+            "ShotSnap 是一款绿色免安装的桌面截图工具，仅本地保存、不联网。\n\n"
+            "• 全屏截图（F1）：把全部显示器截成一张合成图，并为每个显示器分别另存一份单屏截图（_display1、_display2…）。\n"
+            "• 当前窗口（F2）：先激活目标窗口，再切回本程序点击“当前窗口”。\n"
+            "• 区域截图（F3）：拖动鼠标框选，松开即截；Esc 或右键取消。\n"
+            "• 支持 0/1/3/5 秒延迟、缩略预览、另存为和更换保存目录。\n"
+            "• 截图自动保存为 PNG 到 screenshots 文件夹（不可写时自动回退）。"
+        )
+        try:
+            messagebox.showinfo(f"ShotSnap v{VERSION} · 功能说明", text, parent=self.root)
         except tk.TclError:
             pass
 
@@ -1277,9 +1385,21 @@ class App:
         head.pack(fill="x")
         left = tk.Frame(head, bg=C_BG)
         left.pack(side="left", anchor="w")
-        tk.Label(left, text="ShotSnap 截图", bg=C_BG, fg=C_TEXT, font=self.fonts.get(19, True)).pack(anchor="w")
+        title_row = tk.Frame(left, bg=C_BG)
+        title_row.pack(anchor="w")
+        ver_px = max(10, int(round(13 * s)))
+        title_px = ver_px * 2  # 版本号字号固定为标题的 0.5 倍（整数字号，保证任意缩放下比例精确）
+        self.title_lbl = tk.Label(title_row, text="ShotSnap 截图", bg=C_BG, fg=C_TEXT,
+                                  font=self.fonts.px(title_px, True))
+        self.title_lbl.pack(side="left")
+        self.version_lbl = tk.Label(title_row, text=f"v{VERSION}", bg=C_BG, fg=C_ACCENT,
+                                    font=self.fonts.px(ver_px, True), cursor="hand2")
+        self.version_lbl.pack(side="left", anchor="s", padx=(int(7 * s), 0), pady=(0, int(4 * s)))
+        self.version_lbl.bind("<Button-1>", lambda e: self._show_about())
+        self.version_lbl.bind("<Enter>", lambda e: self.version_lbl.configure(fg="#7dd3fc"))
+        self.version_lbl.bind("<Leave>", lambda e: self.version_lbl.configure(fg=C_ACCENT))
         tk.Label(left, text="全屏 · 当前窗口 · 区域框选　|　本地保存 PNG，不联网", bg=C_BG, fg=C_MUTED,
-                 font=self.fonts.get(9)).pack(anchor="w", pady=(int(2 * s), 0))
+                 font=self.fonts.get(9)).pack(anchor="w", pady=(int(3 * s), 0))
         badge = tk.Label(head, text="绿色免安装", bg="#102b3d", fg="#7dd3fc", font=self.fonts.get(8.5, True),
                          padx=int(9 * s), pady=int(4 * s))
         badge.pack(side="right", anchor="n", pady=(int(4 * s), 0))
@@ -1290,7 +1410,7 @@ class App:
         for i in range(3):
             cards.columnconfigure(i, weight=1, uniform="cards")
         specs = [
-            ("全屏截图", "所有显示器一次截全", "F1", "#38bdf8", lambda: self._trigger("full")),
+            ("全屏截图", "合成图 + 每屏各一份", "F1", "#38bdf8", lambda: self._trigger("full")),
             ("当前窗口", "切换前的活动窗口", "F2", "#a78bfa", lambda: self._trigger("window")),
             ("区域截图", "拖拽鼠标框选区域", "F3", "#34d399", lambda: self._trigger("region")),
         ]
@@ -1450,8 +1570,15 @@ class App:
                 self._hide_for_capture(self.delay)
                 rect = self.backend.virtual_rect()
                 img = self.backend.grab(rect)
+                monitors = []
+                if getattr(self.backend, "per_monitor", False):
+                    try:
+                        monitors = self.backend.monitors()
+                    except Exception:  # 枚举显示器失败不应影响合成图保存
+                        traceback.print_exc()
+                        monitors = []
                 self._show_main()
-                self._finish_image(img, "全屏")
+                self._finish_image(img, "全屏", rect, monitors)
             elif mode == "window":
                 self._hide_for_capture(max(self.delay, 0.28))
                 rect = self.backend.active_window(after_hide=True)
@@ -1554,10 +1681,11 @@ class App:
         self._clear_preview()
         self.preview.create_image(self.preview_w // 2, self.preview_h // 2, image=photo, anchor="center")
 
-    def _finish_image(self, img: Shot, kind: str):
+    def _finish_image(self, img: Shot, kind: str, virtual_rect=None, monitors=None):
         self.last_image = img
         self.last_file = None
         self.last_path = None
+        self.last_extra_paths = []
         self._show_preview_shot(img)
         try:
             os.makedirs(self.save_dir, exist_ok=True)
@@ -1574,13 +1702,46 @@ class App:
                 pass
             return
         self.last_path = path
-        self._set_status(f"{kind}截图已保存 · {img.w} × {img.h}", "ok")
+
+        # 全屏截图：在合成图之外，为每个显示器另存一份 _displayN.png
+        saved_monitors = []
+        failure = None
+        if monitors:
+            vx, vy = (virtual_rect[0], virtual_rect[1]) if virtual_rect else (0, 0)
+            stem = os.path.splitext(path)[0]
+            for idx, (mx, my, mw, mh) in enumerate(monitors, 1):
+                mpath = f"{stem}_display{idx}.png"
+                try:
+                    img.crop(mx - vx, my - vy, mw, mh).save(mpath)
+                    saved_monitors.append(mpath)
+                except (OSError, CaptureError) as exc:
+                    failure = (idx, mpath, exc)
+                    break
+        self.last_extra_paths = saved_monitors
         self._set_result_buttons(True, True)
+        if failure:
+            idx, mpath, exc = failure
+            self._show_main()
+            self._set_status(f"合成图已保存 · 第 {idx} 张单屏失败", "warn")
+            detail = friendly_os_error(exc, mpath) if isinstance(exc, OSError) else str(exc)
+            try:
+                messagebox.showwarning(
+                    "单屏截图保存失败",
+                    f"全屏合成图已保存，但第 {idx} 张单屏截图保存失败：\n\n{detail}\n\n"
+                    f"已成功保存的单屏截图：{len(saved_monitors)} 张。", parent=self.root)
+            except tk.TclError:
+                pass
+            return
+        if saved_monitors:
+            self._set_status(f"全屏已保存 · {img.w}×{img.h} · 单屏 {len(saved_monitors)} 张", "ok")
+        else:
+            self._set_status(f"{kind}截图已保存 · {img.w} × {img.h}", "ok")
 
     def _finish_file(self, path: str, kind: str):
         self.last_image = None
         self.last_file = path
         self.last_path = path
+        self.last_extra_paths = []
         self._show_preview_file(path)
         dims = png_dimensions(path)
         suffix = f" · {dims[0]} × {dims[1]}" if dims else ""

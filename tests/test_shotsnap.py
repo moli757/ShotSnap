@@ -196,6 +196,35 @@ class XImageTests(unittest.TestCase):
             s.ximage_to_shot(2, 1, b"\x00" * 16, 4, 4, 0, 0, 0, 0)
 
 
+class X11MonitorParseTests(unittest.TestCase):
+    def test_parse_listmonitors_primary_first_and_negative_coords(self):
+        sample = (
+            "Monitors: 3\n"
+            " 0: +HDMI-1 1440/310x900/170+1920+0  HDMI-1\n"
+            " 1: +*eDP-1 1920/344x1080/194+0+0  eDP-1\n"
+            " 2: +DP-1 2560/600x1440/340+-1920+0  DP-1\n"
+        )
+        got = s.parse_xrandr_monitors(sample)
+        # 主显示器（*）优先，其余按 y、x 排序
+        self.assertEqual(got, [(0, 0, 1920, 1080), (-1920, 0, 2560, 1440), (1920, 0, 1440, 900)])
+
+    def test_parse_query_fallback_skips_disconnected_and_geometryless_lines(self):
+        sample = (
+            "Screen 0: minimum 320 x 200, current 3360 x 1080, maximum 8192 x 8192\n"
+            "eDP-1 connected primary 1920x1080+0+0 (normal left inverted right x axis y axis) 344mm x 194mm\n"
+            "HDMI-1 connected 1440x900+1920+0 (normal left inverted right x axis y axis) 310mm x 170mm\n"
+            "DP-1 disconnected (normal left inverted right x axis y axis)\n"
+            "DP-2 connected (normal left inverted right x axis y axis)\n"
+        )
+        got = s.parse_xrandr_query_screens(sample)
+        self.assertEqual(got[:2], [(0, 0, 1920, 1080), (1920, 0, 1440, 900)])
+        # 无几何信息、未连接的输出被忽略；空/无效输入返回空列表
+        self.assertEqual(len(got), 2)
+        self.assertEqual(s.parse_xrandr_monitors(""), [])
+        self.assertEqual(s.parse_xrandr_query_screens("garbage\n"), [])
+        self.assertEqual(s.parse_xrandr_monitors("Monitors: 0\n"), [])
+
+
 class ToolBackendTests(unittest.TestCase):
     def _backend(self, tools):
         fake_which = lambda name: f"/usr/bin/{name}" if name in tools else None
@@ -349,6 +378,95 @@ class GuiLogicTests(unittest.TestCase):
                 self.assertTrue(seen, "启动提示对话框未触发")
                 self.assertEqual(seen[0][0], "保存目录已调整")
                 self.assertIn("已自动切换", app.status_lbl.cget("text"))
+            finally:
+                app._on_close()
+
+    def test_title_version_label_and_about_dialog(self):
+        with tempfile.TemporaryDirectory() as td:
+            app, root, _ = self._new_app(FakeNativeBackend(), td)
+            try:
+                self.assertEqual(app.version_lbl.cget("text"), f"v{s.VERSION}")
+                title_size = int(root.tk.call("font", "configure", app.title_lbl.cget("font"), "-size"))
+                ver_size = int(root.tk.call("font", "configure", app.version_lbl.cget("font"), "-size"))
+                self.assertLess(title_size, 0)
+                self.assertLess(ver_size, 0)
+                self.assertEqual(ver_size * 2, title_size, "版本号字号应为标题的 0.5 倍")
+                seen = []
+                with mock.patch.object(s.messagebox, "showinfo", side_effect=lambda *a, **k: seen.append((a, k))):
+                    app.version_lbl.event_generate("<Button-1>", x=2, y=2)
+                    root.update()
+                self.assertEqual(len(seen), 1, "点击版本号应弹出功能说明")
+                args, kwargs = seen[0]
+                self.assertIn(f"v{s.VERSION}", args[0])
+                self.assertIn("功能说明", args[0])
+                self.assertIn("全屏截图", args[1])
+                self.assertIn("单屏截图", args[1])
+                self.assertIn("区域截图", args[1])
+            finally:
+                app._on_close()
+
+    def test_full_saves_combined_and_per_monitor_files(self):
+        try:
+            from PIL import Image as PILImage
+        except Exception:
+            self.skipTest("需要 Pillow 解码 PNG 做像素级校验")
+        w, h = 6, 4
+        pixels = [((x * 30 + 10) % 256, (y * 50 + 20) % 256, (x * 7 + y * 11) % 256)
+                  for y in range(h) for x in range(w)]
+        shot = make_shot(pixels, w, h)
+        with tempfile.TemporaryDirectory() as td:
+            app, root, _ = self._new_app(FakeNativeBackend(), td)
+            try:
+                rect = (-10, 20, 6, 4)  # 含负坐标的虚拟桌面
+                monitors = [(-10, 20, 3, 2), (-7, 22, 3, 2)]  # 副屏相对虚拟原点偏移 (3, 2)
+                app._finish_image(shot, "全屏", rect, monitors)
+                base = app.last_path
+                stem = os.path.splitext(base)[0]
+                expected = [stem + "_display1.png", stem + "_display2.png"]
+                self.assertEqual(app.last_extra_paths, expected)
+                for p in [base] + expected:
+                    self.assertTrue(os.path.isfile(p), p)
+                self.assertEqual(s.png_dimensions(base), (6, 4))
+                self.assertEqual(s.png_dimensions(expected[0]), (3, 2))
+                self.assertEqual(s.png_dimensions(expected[1]), (3, 2))
+                im0 = PILImage.open(expected[0]).convert("RGB")
+                im1 = PILImage.open(expected[1]).convert("RGB")
+                for dy in range(2):
+                    for dx in range(3):
+                        self.assertEqual(im0.getpixel((dx, dy)), pixels[dy * w + dx])
+                        self.assertEqual(im1.getpixel((dx, dy)), pixels[(dy + 2) * w + (dx + 3)])
+                self.assertIn("单屏 2 张", app.status_lbl.cget("text"))
+                self.assertEqual(app.status_lbl.cget("fg"), s.C_OK)
+
+                # 单显示器：仍为该显示器另存一份（与合成图内容一致）
+                app._finish_image(shot, "全屏", rect, [rect])
+                self.assertNotEqual(app.last_path, base)
+                self.assertEqual(len(app.last_extra_paths), 1)
+                self.assertEqual(s.png_dimensions(app.last_path), (6, 4))
+                self.assertEqual(s.png_dimensions(app.last_extra_paths[0]), (6, 4))
+                self.assertIn("单屏 1 张", app.status_lbl.cget("text"))
+            finally:
+                app._on_close()
+
+    def test_full_monitor_partial_failure_keeps_combined(self):
+        shot = make_shot([(1, 2, 3)] * 8, 4, 2)
+        with tempfile.TemporaryDirectory() as td:
+            app, root, _ = self._new_app(FakeNativeBackend(), td)
+            try:
+                base = os.path.join(td, "fixed.png")
+                os.mkdir(os.path.join(td, "fixed_display2.png"))  # 第二张单屏目标被目录占用
+                warns = []
+                with mock.patch.object(s, "unique_png_path", return_value=base), \
+                        mock.patch.object(s.messagebox, "showwarning",
+                                          side_effect=lambda *a, **k: warns.append(a)):
+                    app._finish_image(shot, "全屏", (0, 0, 4, 2), [(0, 0, 2, 2), (2, 0, 2, 2)])
+                self.assertTrue(os.path.isfile(base))
+                self.assertTrue(os.path.isfile(os.path.join(td, "fixed_display1.png")))
+                self.assertEqual(app.last_extra_paths, [os.path.join(td, "fixed_display1.png")])
+                self.assertEqual(len(warns), 1)
+                self.assertIn("单屏截图保存失败", warns[0][0])
+                self.assertIn("第 2 张单屏失败", app.status_lbl.cget("text"))
+                self.assertEqual(app.status_lbl.cget("fg"), s.C_WARN)
             finally:
                 app._on_close()
 
@@ -534,6 +652,28 @@ class WindowsLiveTests(unittest.TestCase):
         self.assertTrue(png.startswith(b"\x89PNG"))
         with self.assertRaises(s.CaptureError):
             b.grab((vx - 5000, vy - 5000, 10, 10))
+
+    def test_live_monitors_enumeration(self):
+        s.enable_windows_dpi()
+        b = s.WindowsBackend()
+        mons = b.monitors()
+        self.assertGreaterEqual(len(mons), 1)
+        vx, vy, vw, vh = b.virtual_rect()
+        for x, y, w, h in mons:
+            self.assertGreater(w, 0)
+            self.assertGreater(h, 0)
+            self.assertGreaterEqual(x, vx)
+            self.assertGreaterEqual(y, vy)
+            self.assertLessEqual(x + w, vx + vw)
+            self.assertLessEqual(y + h, vy + vh)
+        # 主显示器排在第一位（Windows 主显示器左上角为虚拟桌面原点 0,0）
+        self.assertEqual((mons[0][0], mons[0][1]), (0, 0))
+        # 所有显示器矩形的外包框应等于虚拟桌面
+        min_x = min(m[0] for m in mons)
+        min_y = min(m[1] for m in mons)
+        max_x = max(m[0] + m[2] for m in mons)
+        max_y = max(m[1] + m[3] for m in mons)
+        self.assertEqual((min_x, min_y, max_x - min_x, max_y - min_y), (vx, vy, vw, vh))
 
     def test_live_window_capture_internals(self):
         s.enable_windows_dpi()
