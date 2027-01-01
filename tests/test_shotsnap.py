@@ -402,6 +402,9 @@ class GuiLogicTests(unittest.TestCase):
                 self.assertIn("全屏截图", args[1])
                 self.assertIn("单屏截图", args[1])
                 self.assertIn("区域截图", args[1])
+                self.assertIn("作者：默蠡（Mo Li）", args[1])
+                self.assertEqual(s.AUTHOR, "默蠡（Mo Li）")
+                self.assertIn("作者：", args[1].splitlines()[1])
             finally:
                 app._on_close()
 

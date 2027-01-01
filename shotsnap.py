@@ -40,7 +40,8 @@ except Exception as _exc:  # pragma: no cover - 仅在缺少 tkinter 的机器�
     _TK_IMPORT_ERROR = _exc
 
 APP_NAME = "ShotSnap"
-VERSION = "1.2.0"
+AUTHOR = "默蠡（Mo Li）"
+VERSION = "1.2.1"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 
@@ -1299,7 +1300,8 @@ class App:
     def _show_about(self):
         """点击标题旁的版本号时弹出简要功能说明。"""
         text = (
-            "ShotSnap 是一款绿色免安装的桌面截图工具，仅本地保存、不联网。\n\n"
+            "ShotSnap 是一款绿色免安装的桌面截图工具，仅本地保存、不联网。\n"
+            f"作者：{AUTHOR}\n\n"
             "• 全屏截图（F1）：把全部显示器截成一张合成图，并为每个显示器分别另存一份单屏截图（_display1、_display2…）。\n"
             "• 当前窗口（F2）：先激活目标窗口，再切回本程序点击“当前窗口”。\n"
             "• 区域截图（F3）：拖动鼠标框选，松开即截；Esc 或右键取消。\n"
