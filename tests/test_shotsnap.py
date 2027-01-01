@@ -129,6 +129,28 @@ class StorageTests(unittest.TestCase):
             Path(blocker).write_text("x")
             self.assertFalse(s.test_directory_writable(os.path.join(blocker, "sub")))
 
+    def test_resolve_start_save_dir(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(s, "app_dir", return_value=Path(td) / "app"):
+                ok = os.path.join(td, "ok 目录")
+                chosen, notice = s.resolve_start_save_dir(ok)
+                self.assertEqual(chosen, os.path.abspath(ok))
+                self.assertIsNone(notice)
+                self.assertTrue(os.path.isdir(chosen))
+
+                blocker = os.path.join(td, "blocker")
+                Path(blocker).write_text("x", encoding="utf-8")
+                chosen, notice = s.resolve_start_save_dir(blocker)
+                self.assertNotEqual(chosen, os.path.abspath(blocker))
+                self.assertTrue(s.test_directory_writable(chosen))
+                self.assertIn("不可写", notice)
+                self.assertIn(blocker, notice)
+                self.assertIn(chosen, notice)
+
+                chosen, notice = s.resolve_start_save_dir(None)
+                self.assertIsNone(notice)
+                self.assertTrue(s.test_directory_writable(chosen))
+
     def test_shorten_path(self):
         long = "C:/" + "a" * 80 + "/end"
         out = s.shorten_path(long, 30)
@@ -165,6 +187,13 @@ class XImageTests(unittest.TestCase):
             s.ximage_to_shot(0, 1, b"1234", 4, 32, 0, 0xFF0000, 0xFF00, 0xFF)
         with self.assertRaises(s.CaptureError):
             s.ximage_to_shot(2, 2, b"short", 8, 32, 0, 0xFF0000, 0xFF00, 0xFF)
+        # 行宽不足以容纳一行像素：必须报错而不是静默产生错位图像
+        with self.assertRaises(s.CaptureError) as ctx:
+            s.ximage_to_shot(2, 1, b"\x00" * 16, 4, 32, 0, 0xFF0000, 0xFF00, 0xFF)
+        self.assertIn("行宽不足", str(ctx.exception))
+        # 不支持的极低 bpp
+        with self.assertRaises(s.CaptureError):
+            s.ximage_to_shot(2, 1, b"\x00" * 16, 4, 4, 0, 0, 0, 0)
 
 
 class ToolBackendTests(unittest.TestCase):
@@ -306,6 +335,23 @@ class GuiLogicTests(unittest.TestCase):
         root.update()
         return app, root, backend
 
+    def test_startup_notice_status_and_dialog(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = s.tk.Tk()
+            seen = []
+            with mock.patch.object(s.messagebox, "showwarning", side_effect=lambda *a, **k: seen.append(a)):
+                app = s.App(root, FakeNativeBackend(), td, 0, "指定的保存目录不可写或路径无效")
+                deadline = time.time() + 1.0
+                while not seen and time.time() < deadline:
+                    root.update()
+                    time.sleep(0.02)
+            try:
+                self.assertTrue(seen, "启动提示对话框未触发")
+                self.assertEqual(seen[0][0], "保存目录已调整")
+                self.assertIn("已自动切换", app.status_lbl.cget("text"))
+            finally:
+                app._on_close()
+
     def test_region_overlay_selection_offset_and_cancel(self):
         root = s.tk.Tk()
         root.withdraw()
@@ -406,6 +452,44 @@ class GuiLogicTests(unittest.TestCase):
                         mock.patch.object(s.messagebox, "showerror", side_effect=lambda *a, **k: errs.append(a)):
                     app._save_as()
                 self.assertTrue(errs)
+            finally:
+                app._on_close()
+
+    def test_save_as_normalizes_extension_and_uses_current_dir(self):
+        shot = make_shot([(3, 2, 1)] * 4, 2, 2)
+        with tempfile.TemporaryDirectory() as td:
+            app, root, _ = self._new_app(FakeNativeBackend(), td)
+            try:
+                app._finish_image(shot, "区域")
+                other = os.path.join(td, "另一个目录")
+                os.makedirs(other)
+                app.save_dir = other  # 自动保存目录已改，但当前截图仍在 td
+                captured = {}
+
+                def fake_dialog(**kwargs):
+                    captured.update(kwargs)
+                    return os.path.join(td, "photo.jpg")
+
+                with mock.patch.object(s.filedialog, "asksaveasfilename", side_effect=fake_dialog):
+                    app._save_as()
+                self.assertEqual(captured.get("initialdir"), td)
+                self.assertTrue(os.path.isfile(os.path.join(td, "photo.png")))
+                self.assertFalse(os.path.exists(os.path.join(td, "photo.jpg")))
+                self.assertEqual(app.last_path, os.path.join(td, "photo.png"))
+
+                # 非 png 扩展名归一化后若已存在同名 png，先请求确认；拒绝则不覆盖
+                Path(os.path.join(td, "photo.png")).write_bytes(b"keep")
+                with mock.patch.object(s.filedialog, "asksaveasfilename", side_effect=fake_dialog), \
+                        mock.patch.object(s.messagebox, "askyesno", return_value=False) as ask:
+                    app._save_as()
+                self.assertTrue(ask.called)
+                self.assertIn("确认覆盖", ask.call_args[0][0])
+                self.assertEqual(Path(os.path.join(td, "photo.png")).read_bytes(), b"keep")
+                # 同意后覆盖为合法 PNG
+                with mock.patch.object(s.filedialog, "asksaveasfilename", side_effect=fake_dialog), \
+                        mock.patch.object(s.messagebox, "askyesno", return_value=True):
+                    app._save_as()
+                self.assertEqual(s.png_dimensions(os.path.join(td, "photo.png")), (2, 2))
             finally:
                 app._on_close()
 

@@ -40,7 +40,7 @@ except Exception as _exc:  # pragma: no cover - 仅在缺少 tkinter 的机器�
     _TK_IMPORT_ERROR = _exc
 
 APP_NAME = "ShotSnap"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 
@@ -254,8 +254,21 @@ def test_directory_writable(path: str) -> bool:
             f.write(b"")
         os.unlink(probe)
         return True
-    except OSError:
+    except (OSError, ValueError):
         return False
+
+
+def resolve_start_save_dir(preferred=None):
+    """启动时决定保存目录：显式 --out 不可写则回退到自动目录并返回提示文案。"""
+    if preferred:
+        path = os.path.abspath(os.path.expanduser(str(preferred)))
+        if test_directory_writable(path):
+            return path, None
+        fallback = pick_save_dir(None)
+        notice = (f"指定的保存目录不可写或路径无效：\n{path}\n\n"
+                  f"已自动改用：\n{fallback}\n\n可稍后在主界面点击“更改…”重新选择目录。")
+        return fallback, notice
+    return pick_save_dir(None), None
 
 
 def shorten_path(path: str, limit: int = 54) -> str:
@@ -503,10 +516,17 @@ if IS_WIN:
             return (rect.left, rect.top, w, h)
 
         def active_window(self, after_hide: bool = False):
-            hwnd = _GetForegroundWindow()
-            if self._is_candidate(hwnd):
-                self._last_hwnd = hwnd
-            else:
+            hwnd = None
+            # 隐藏主窗口后，窗口管理器/系统可能需要几十毫秒才把前台切回目标窗口
+            for attempt in range(5):
+                fg = _GetForegroundWindow()
+                if self._is_candidate(fg):
+                    hwnd = fg
+                    self._last_hwnd = fg
+                    break
+                if attempt < 4:
+                    time.sleep(0.06)
+            if not hwnd:
                 hwnd = self._last_hwnd
             if not hwnd or not _IsWindow(hwnd):
                 raise CaptureError("未找到可截图的当前窗口。\n请先点击目标窗口，再切回本程序点击“当前窗口”。")
@@ -529,6 +549,10 @@ def ximage_to_shot(width, height, raw, bytes_per_line, bits_per_pixel, byte_orde
     if stride <= 0 or len(raw) < stride * height:
         raise CaptureError("X11 图像数据长度异常。")
     bpp = int(bits_per_pixel)
+    if bpp < 8 or bpp > 64:
+        raise CaptureError(f"不支持的 X11 像素格式（{bpp} bpp）。")
+    if stride * 8 < width * bpp:
+        raise CaptureError("X11 图像行宽不足，数据可能已损坏。")
     standard = (red_mask == 0xFF0000 and green_mask == 0xFF00 and blue_mask == 0xFF)
 
     if bpp == 32 and byte_order == 0 and standard:
@@ -1128,11 +1152,12 @@ class RegionOverlay(_TkBase):
 
 
 class App:
-    def __init__(self, root, backend, save_dir: str, initial_delay: float = 0.0):
+    def __init__(self, root, backend, save_dir: str, initial_delay: float = 0.0, notice: str = None):
         self.root = root
         self.backend = backend
         self.save_dir = save_dir
         self.delay = max(0.0, min(30.0, float(initial_delay or 0.0)))
+        self._startup_notice = notice
         self.busy = False
         self.last_image = None  # Shot 或 None（工具后端直接产出文件）
         self.last_file = None
@@ -1166,6 +1191,17 @@ class App:
         except tk.TclError:
             pass
         self._poll_job = root.after(250, self._poll_foreground)
+        if notice:
+            self._set_status("指定保存目录不可写，已自动切换", "warn")
+            self.root.after(150, self._show_startup_notice)
+
+    def _show_startup_notice(self):
+        if self._closed or not self._startup_notice:
+            return
+        try:
+            messagebox.showwarning("保存目录已调整", self._startup_notice, parent=self.root)
+        except tk.TclError:
+            pass
 
     # ---- 基础设置 ---------------------------------------------------------
     def _detect_scale(self) -> float:
@@ -1555,16 +1591,29 @@ class App:
         if self.busy or (self.last_image is None and not self.last_file):
             return
         initial = os.path.basename(self.last_path) if self.last_path else time.strftime("ShotSnap_%Y%m%d_%H%M%S.png")
+        initialdir = self.save_dir
+        if self.last_path:
+            current_dir = os.path.dirname(os.path.abspath(self.last_path))
+            if os.path.isdir(current_dir):
+                initialdir = current_dir
         try:
             chosen = filedialog.asksaveasfilename(
-                parent=self.root, title="另存为 PNG 图片", initialdir=self.save_dir, initialfile=initial,
+                parent=self.root, title="另存为 PNG 图片", initialdir=initialdir, initialfile=initial,
                 defaultextension=".png", filetypes=[("PNG 图片", "*.png")])
         except tk.TclError:
             return
         if not chosen:
             return
-        if os.path.splitext(chosen)[1].lower() != ".png":
-            chosen += ".png"
+        base, ext = os.path.splitext(chosen)
+        if ext.lower() != ".png":
+            normalized = (base if ext else chosen) + ".png"
+            if normalized != chosen and os.path.isfile(normalized):
+                try:
+                    if not messagebox.askyesno("确认覆盖", f"目标文件已存在：\n{normalized}\n\n是否覆盖？", parent=self.root):
+                        return
+                except tk.TclError:
+                    return
+            chosen = normalized
         try:
             if self.last_image is not None:
                 self.last_image.save(chosen)
@@ -1677,8 +1726,8 @@ def main(argv=None) -> int:
         _fatal_ui(root, "ShotSnap 无法启动", str(exc))
         sys.stderr.write(f"ShotSnap：{exc}\n")
         return 1
-    save_dir = pick_save_dir(args.out)
-    App(root, backend, save_dir, args.delay or 0.0)
+    save_dir, notice = resolve_start_save_dir(args.out)
+    App(root, backend, save_dir, args.delay or 0.0, notice)
     root.mainloop()
     return 0
 
