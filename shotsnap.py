@@ -41,7 +41,7 @@ except Exception as _exc:  # pragma: no cover - 仅在缺少 tkinter 的机器�
 
 APP_NAME = "ShotSnap"
 AUTHOR = "默蠡（moli757）"
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 
@@ -292,6 +292,50 @@ def open_folder(folder: str) -> None:
 
 
 # ===========================================================================
+# 2.1 可选持久化错误日志
+# ===========================================================================
+def _default_log_path() -> str:
+    """默认日志位置：Windows 用 %LOCALAPPDATA%\\ShotSnap，其余用 XDG 数据目录。"""
+    if IS_WIN:
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+        return str(Path(base) / "ShotSnap" / "shotsnap.log")
+    xdg = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return str(Path(xdg) / "shotsnap" / "shotsnap.log")
+
+
+class _ErrorLog:
+    """按需开启的追加式错误日志；写入失败时静默忽略，绝不影响主流程。"""
+
+    def __init__(self):
+        self.enabled = False
+        self.path = None
+
+    def configure(self, enabled: bool, path: str = None) -> None:
+        self.enabled = bool(enabled)
+        self.path = path or _default_log_path()
+
+    def error(self, message: str, exc: BaseException = None) -> None:
+        if not self.enabled:
+            return
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+            detail = f"{type(exc).__name__}: {exc}" if exc is not None else ""
+            lines = [f"[{stamp}] ERROR {message}"]
+            if detail:
+                lines.append(f"    {detail}")
+            if exc is not None:
+                lines.append(traceback.format_exc().rstrip())
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+        except Exception:
+            pass  # 日志本身失败不影响截图功能
+
+
+log = _ErrorLog()
+
+
+# ===========================================================================
 # 3. Windows 后端：GDI 屏幕捕获（无需任何第三方库）
 # ===========================================================================
 if IS_WIN:
@@ -405,6 +449,7 @@ if IS_WIN:
 
         def __init__(self):
             self._last_hwnd = None
+            self._monitors_degraded = False
             self.remember_foreground()  # 启动瞬间的前台窗口（例如资源管理器/终端）
 
         def close(self) -> None:
@@ -447,7 +492,9 @@ if IS_WIN:
             except Exception:
                 found = []
             if not found:
+                self._monitors_degraded = True
                 return [self.virtual_rect()]
+            self._monitors_degraded = False
             found.sort(key=lambda m: (m[0], m[1], m[2], m[3]))
             return [(m[4], m[5], m[6], m[7]) for m in found]
 
@@ -715,6 +762,7 @@ if IS_LINUX:
             except OSError as exc:
                 raise BackendUnavailable(f"无法加载 X11 运行库（{libname}）：{exc}") from exc
             self.dpy = None
+            self._monitors_degraded = False
             self._bind()
             self._last_xerror = 0
             self._err_cb = _XErrHandler(self._on_xerror)  # 保留引用，防止回调被回收
@@ -828,8 +876,10 @@ if IS_LINUX:
             self.virtual_rect()
             mons = self._xrandr_monitors()
             if mons:
+                self._monitors_degraded = False
                 return mons
             # 缺少 xrandr 或其输出无法解析时，只能把整个根窗口当作一个“显示器”
+            self._monitors_degraded = True
             return [(0, 0, self._rw, self._rh)]
 
         def primary_rect(self):
@@ -915,6 +965,26 @@ if IS_LINUX:
 # ===========================================================================
 # 5. Linux Wayland / 兜底后端：调用系统已有截图工具
 # ===========================================================================
+_GEOM_RE = re.compile(r"^(-?\d+)\s*,\s*(-?\d+)\s+(\d+)\s*x\s*(\d+)$")
+
+
+def _validated_geometry(raw: str):
+    """校验 slurp 输出的选择框几何信息，避免把异常值透传给 grim -g。
+
+    接受形如 "10,20 300x200"（可为负坐标，分隔可含多余空白）；非法时返回 None。
+    """
+    m = _GEOM_RE.match((raw or "").strip())
+    if not m:
+        return None
+    x, y, w, h = (int(g) for g in m.groups())
+    if w <= 0 or h <= 0:
+        return None
+    # 防御极端值：屏幕几何不可能超过这一量级，超出视为异常
+    if abs(x) > 100000 or abs(y) > 100000 or w > 100000 or h > 100000:
+        return None
+    return (x, y, w, h)
+
+
 class ToolBackend:
     """Wayland 无法用 X11 接口时，交给桌面自带的命令行截图工具。"""
 
@@ -999,10 +1069,14 @@ class ToolBackend:
 
         if kind == "slurp_grim":
             sel = self._run([self.tools["slurp"]], timeout=180)
-            geom = (sel.stdout or b"").decode("utf-8", "replace").strip()
-            if sel.returncode != 0 or not geom:
+            geom_raw = (sel.stdout or b"").decode("utf-8", "replace").strip()
+            if sel.returncode != 0 or not geom_raw:
                 return False  # 用户按 Esc 取消
-            res = self._run([self.tools["grim"], "-g", geom, out_path])
+            geom = _validated_geometry(geom_raw)
+            if geom is None:
+                raise CaptureError(f"未识别出有效的框选区域（slurp 输出：{geom_raw!r}）。")
+            x, y, w, h = geom
+            res = self._run([self.tools["grim"], "-g", f"{x},{y} {w}x{h}", out_path])
         else:
             res = self._run(base + [out_path])
 
@@ -1573,14 +1647,18 @@ class App:
                 rect = self.backend.virtual_rect()
                 img = self.backend.grab(rect)
                 monitors = []
+                degraded = False
                 if getattr(self.backend, "per_monitor", False):
                     try:
                         monitors = self.backend.monitors()
                     except Exception:  # 枚举显示器失败不应影响合成图保存
                         traceback.print_exc()
                         monitors = []
+                        degraded = True
+                    if getattr(self.backend, "_monitors_degraded", False):
+                        degraded = True
                 self._show_main()
-                self._finish_image(img, "全屏", rect, monitors)
+                self._finish_image(img, "全屏", rect, monitors, monitors_degraded=degraded)
             elif mode == "window":
                 self._hide_for_capture(max(self.delay, 0.28))
                 rect = self.backend.active_window(after_hide=True)
@@ -1592,9 +1670,11 @@ class App:
             else:
                 raise CaptureError(f"未知的截图类型：{mode}")
         except CaptureError as exc:
+            log.error(f"截图失败：{exc}", exc)
             self._fail(str(exc))
         except Exception as exc:  # 兜底：任何异常都不应让程序崩溃
             traceback.print_exc()
+            log.error(f"截图过程中发生未预期的错误：{exc}", exc)
             self._fail(f"截图过程中发生未预期的错误：\n{type(exc).__name__}: {exc}")
         finally:
             self.busy = False
@@ -1683,7 +1763,7 @@ class App:
         self._clear_preview()
         self.preview.create_image(self.preview_w // 2, self.preview_h // 2, image=photo, anchor="center")
 
-    def _finish_image(self, img: Shot, kind: str, virtual_rect=None, monitors=None):
+    def _finish_image(self, img: Shot, kind: str, virtual_rect=None, monitors=None, monitors_degraded=False):
         self.last_image = img
         self.last_file = None
         self.last_path = None
@@ -1736,6 +1816,15 @@ class App:
             return
         if saved_monitors:
             self._set_status(f"全屏已保存 · {img.w}×{img.h} · 单屏 {len(saved_monitors)} 张", "ok")
+        elif kind == "全屏" and (monitors_degraded or not monitors):
+            self._set_status(f"全屏已保存 · {img.w} × {img.h}（未获取到分屏信息，仅保存合成图）", "warn")
+            try:
+                messagebox.showwarning(
+                    "多显示器信息不可用",
+                    "已保存全屏合成图，但未能正确枚举各显示器，因此未单独保存每块屏幕的截图。\n\n"
+                    "如需逐屏保存，请检查显卡驱动或多显示器配置后重试。", parent=self.root)
+            except tk.TclError:
+                pass
         else:
             self._set_status(f"{kind}截图已保存 · {img.w} × {img.h}", "ok")
 
@@ -1769,14 +1858,14 @@ class App:
             return
         base, ext = os.path.splitext(chosen)
         if ext.lower() != ".png":
-            normalized = (base if ext else chosen) + ".png"
-            if normalized != chosen and os.path.isfile(normalized):
-                try:
-                    if not messagebox.askyesno("确认覆盖", f"目标文件已存在：\n{normalized}\n\n是否覆盖？", parent=self.root):
-                        return
-                except tk.TclError:
+            chosen = (base if ext else chosen) + ".png"
+        # 无论扩展名是否发生归一化，写盘前都统一判断目标文件是否已存在，防止静默覆盖
+        if os.path.isfile(chosen):
+            try:
+                if not messagebox.askyesno("确认覆盖", f"目标文件已存在：\n{chosen}\n\n是否覆盖？", parent=self.root):
                     return
-            chosen = normalized
+            except tk.TclError:
+                return
         try:
             if self.last_image is not None:
                 self.last_image.save(chosen)
@@ -1842,10 +1931,22 @@ class App:
 # ===========================================================================
 # 7. 入口
 # ===========================================================================
+def _delay_type(value):
+    """解析 --delay：必须为 0-30 秒内的数值，超出则明确拒绝而非静默截断。"""
+    try:
+        sec = float(value)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(f"延迟秒数必须是数字，收到：{value!r}")
+    if not (0.0 <= sec <= 30.0):
+        raise argparse.ArgumentTypeError(f"延迟秒数必须在 0-30 之间，收到：{sec}")
+    return sec
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog="shotsnap", description="ShotSnap 绿色免安装跨平台截图工具")
     parser.add_argument("--out", "-o", metavar="DIR", help="默认保存目录（默认：程序同级的 screenshots 目录）")
-    parser.add_argument("--delay", "-d", type=float, default=0.0, metavar="SEC", help="默认截图延迟秒数（0-30）")
+    parser.add_argument("--delay", "-d", type=_delay_type, default=0.0, metavar="SEC", help="默认截图延迟秒数（0-30）")
+    parser.add_argument("--log", nargs="?", const="", metavar="PATH", help="把运行错误写入日志文件（缺省路径时用系统数据目录）")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {VERSION}")
     return parser.parse_args(argv)
 
@@ -1871,6 +1972,9 @@ def _fatal_ui(root, title: str, message: str) -> None:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.log is not None:
+        log.configure(True, args.log or None)
+        log.error("启动：ShotSnap 进入运行态，错误日志已开启")  # 可写性自检（失败会静默忽略）
     if tk is None:
         sys.stderr.write(f"ShotSnap 需要 Python 的 tkinter 图形组件，但加载失败：{_TK_IMPORT_ERROR}\n"
                          "Linux 请安装 python3-tk（Debian/Ubuntu：sudo apt install python3-tk）。\n")
@@ -1886,6 +1990,7 @@ def main(argv=None) -> int:
     try:
         backend = make_backend()
     except CaptureError as exc:
+        log.error(f"后端初始化失败：{exc}", exc)
         _fatal_ui(root, "ShotSnap 无法启动", str(exc))
         sys.stderr.write(f"ShotSnap：{exc}\n")
         return 1

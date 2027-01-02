@@ -1,18 +1,18 @@
 {
   "name": "ShotSnap",
-  "version": "1.2.2",
-  "tag": "v1.2.2",
-  "build_time_utc": "2027-01-01T19:20:52+00:00",
+  "version": "1.2.3",
+  "tag": "v1.2.3",
+  "build_time_utc": "2027-01-02T15:07:49+00:00",
   "build_platform": "Windows-11-10.0.22631-SP0",
   "build_python": "3.13.5",
   "pyinstaller": "6.22.3",
   "artifact": {
     "path": "dist/ShotSnap.exe",
-    "size_bytes": 10500780,
-    "sha256": "c9cf8342595d2aea28f83722ebf1abf0548645bafc5ee264792211fa2bde8ae4"
+    "size_bytes": 10510408,
+    "sha256": "f6728e6425921ab98a140546f708a9b5970d6557e04ecc1cbdf370ff182dda9e"
   },
   "source_sha256": {
-    "shotsnap.py": "046b74895fa69fd15fefaf0b0843f4cf050877cff8005664c9c7ad6432293501",
+    "shotsnap.py": "2b3ebe44183f48634f05f94b644522d5dd0c2313e7838364bde3b8bf480b4461",
     "assets/icon.ico": "8f030e8ebe3e615a741c2b31cf282cce4a9383c82c8c79a2a75b5a1a97915bbf"
   },
   "options": [
@@ -21,5 +21,13 @@
     "--name ShotSnap",
     "--version-file build/version_info.txt"
   ],
-  "reproducibility_note": "版本、源码与产物哈希可追溯；PyInstaller 单文件包内嵌构建时间戳，不保证比特级可复现。"
+  "reproducibility_note": "版本、源码与产物哈希可追溯；PyInstaller 单文件包内嵌构建时间戳，不保证比特级可复现。",
+  "code_sign": {
+    "method": "Authenticode (SHA256 + RFC3161 timestamp)",
+    "certificate": "self-signed",
+    "subject": "CN=默蠡（moli757）, O=ShotSnap Project, E=moli757@users.noreply.github.com",
+    "thumbprint": "D9C8F25C381DA70CF3628563AFEBD8287C02668A",
+    "certificate_file": "dist/moli757-code-signing.cer",
+    "note": "自签证书不受受信 CA 背书，第三方电脑仍可能提示「未知发布者」；对外正式分发建议改用受信任的 OV/EV 证书。"
+  }
 }

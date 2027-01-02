@@ -1,4 +1,4 @@
-# ShotSnap 截图（v1.2.2）
+# ShotSnap 截图（v1.2.3）
 
 绿色免安装的单文件截图工具：**全屏（合成图 + 各显示器单独一份）、当前窗口、区域框选**，自动保存为 PNG 到本地，不联网。
 Windows 下只调用系统 GDI；Linux X11 下只调用系统自带的 libX11；运行时没有第三方依赖、不需要安装程序。
@@ -9,7 +9,7 @@ Windows 下只调用系统 GDI；Linux X11 下只调用系统自带的 libX11；
 
 | 文件 | 说明 |
 | --- | --- |
-| `dist/ShotSnap.exe` | Windows 绿色版 v1.2.2（64 位单文件，约 10 MB，无需安装 Python；面向 Windows 10/11、Windows Server 2016 及以上桌面体验版） |
+| `dist/ShotSnap.exe` | Windows 绿色版 v1.2.3（64 位单文件，约 10 MB，无需安装 Python；面向 Windows 10/11、Windows Server 2016 及以上桌面体验版） |
 | `shotsnap.py` | 完整源码（单文件，Python 3.8+，Windows / Linux 通用，仅标准库） |
 | `shotsnap.sh` | Linux 启动脚本（`chmod +x shotsnap.sh` 后可直接运行） |
 | `VERSION`、`CHANGELOG.md` | 单一版本源与变更记录 |
@@ -64,7 +64,7 @@ chmod +x shotsnap.sh && ./shotsnap.sh --out ~/Pictures/ShotSnap
 | 全屏截图 | `F1` | 抓取**所有显示器拼成的整个虚拟桌面**为一张合成图，并**为每个显示器分别另存一份单屏截图**（`_display1.png`、`_display2.png`…，主显示器为 `_display1`） |
 | 当前窗口 | `F2` | 抓取切回本程序之前那个活动窗口（含标题栏，按实际可见范围裁切） |
 | 区域截图 | `F3` | 主窗口隐藏后进入全屏框选：按住左键拖动，松开即截；`Esc` 或右键取消；只点一下不拖不会误截 |
-| 版本号 `v1.2.2` | — | 位于标题“ShotSnap 截图”右侧，字号为标题的 0.5 倍；**点击弹出简要功能说明（含作者：默蠡（moli757））** |
+| 版本号 `v1.2.3` | — | 位于标题“ShotSnap 截图”右侧，字号为标题的 0.5 倍；**点击弹出简要功能说明（含作者：默蠡（moli757））** |
 
 - **全屏输出示例**（双显示器）：`ShotSnap_20270102_022442.png`（3360×1080 合成图）、`ShotSnap_20270102_022442_display1.png`（1920×1080 主屏）、`ShotSnap_20270102_022442_display2.png`（1440×900 副屏）。单显示器环境同样会另存一份 `_display1.png`。单屏文件从同一次合成抓取中裁剪，保证与合成图同一时刻、内容严格对应；某张单屏写入失败时保留已保存的合成图/单屏文件，并弹窗提示失败序号。
 - **截图延迟**：“立即 / 1 秒 / 3 秒 / 5 秒”。选了延迟后主窗口立即隐藏，倒计时结束再截。
@@ -109,18 +109,29 @@ python tools/release_manifest.py --check
 
 自动化测试当前结果、端到端验收记录与已知未实测项见交付说明书第 5 章。
 
-## 验证摘要（v1.2.2，Windows 11 双屏 3360×1080）
+## 安全与完整性校验
 
-- v1.2.2 打包 exe 实测：`PerMonitorV2 = True`；exe 文件属性 `FileVersion = ProductVersion = 1.2.2`，`LegalCopyright = Copyright (c) 2027 默蠡（moli757）`。
-- 版本号交互：点击标题旁 `v1.2.2` 弹出“ShotSnap v1.2.2 · 功能说明”，正文含 `作者：默蠡（moli757）`（实拍截图确认）；字体像素字号实测为标题的 0.5 倍。
-- v1.2.2 全屏实测：点击“全屏截图”生成 3 个文件——合成图 3360×1080、`_display1.png` 1920×1080、`_display2.png` 1440×900；单屏拆分与合成图逐像素一致性由 v1.2.0/v1.2.1 实测及 35 项回归测试保障。
-- v1.2.0/v1.2.1 完整端到端验收（同源代码路径，v1.2.2 回归通过）：当前窗口 502×332 四象限精确、跨屏区域 800×400 且无单屏文件、`Esc` 取消无文件、`--out` 不可写启动回退、中文带空格目录默认保存 3 个文件。
-- 自动化测试 35 项：34 项通过，1 项 Linux 实时用例在 Windows 上按预期跳过（真实 Linux 桌面仍待目标环境验收）。
+- `dist/ShotSnap.exe` 已做 **Windows Authenticode 自签代码签名**（SHA256 + RFC3161 时间戳），签名人：`CN=默蠡（moli757）`。可在文件属性 → “数字签名”查看。
+  - **⚠ 注意**：自签证书不受受信 CA 背书（签名链终止于不受信任的根证书），**第三方电脑首次运行仍可能触发 SmartScreen 拦截**。请核对文件名（`ShotSnap.exe`）与官方来源（<https://github.com/moli757/ShotSnap>）后再选择“仍要运行”。
+  - 签名使用的公钥证书随包附在 `dist/moli757-code-signing.cer`，可导入本机信任列表后完整核对发布者身份。重签流程见 `tools/sign_windows.py`（`python tools/sign_windows.py`，`--status` 查状态、`--make-cert` 仅续签证书）。
+  - 若需彻底消除 SmartScreen 拦截，请改用受信任的 OV/EV 代码签名证书，或直接以源码 `shotsnap.py` 运行。
+- 下载后核对哈希，防止文件被篡改：
+  - Windows：`certutil -hashfile ShotSnap.exe SHA256`
+  - Linux/macOS：`sha256sum ShotSnap.exe`
+- 期望值见 `dist/BUILD_INFO.json` 的 `artifact.sha256`，或 `SHA256SUMS.txt` 中对应行；该清单覆盖全部交付与工程文件，由 `tools/release_manifest.py` 生成、`--check` 校验。
+
+## 验证摘要（v1.2.3，Windows 11 双屏 3360×1080）
+
+- v1.2.3 按外部质量评估报告优先级修复 5 项问题（另存为覆盖确认、多显示器枚举降级提示、CLI 延迟/slurp 几何校验、错误日志、CI 门禁），并对 exe 做 Authenticode 自签签名。
+- 版本号交互：点击标题旁 `v1.2.3` 弹出“ShotSnap v1.2.3 · 功能说明”，正文含 `作者：默蠡（moli757）`；字体像素字号实测为标题的 0.5 倍。
+- v1.2.2 全屏实测（同代码路径回归）：点击“全屏截图”生成 3 个文件——合成图 3360×1080、`_display1.png` 1920×1080、`_display2.png` 1440×900。
+- v1.2.0/v1.2.1 完整端到端验收（同源代码路径，v1.2.3 回归通过）：当前窗口 502×332 四象限精确、跨屏区域 800×400 且无单屏文件、`Esc` 取消无文件、`--out` 不可写启动回退、中文带空格目录默认保存 3 个文件。
+- 自动化测试（详见交付说明书第 5 章）：Linux 实时用例在 Windows 上按预期跳过，其余回归通过。
 
 ## 版本管理
 
 - 单一版本源：`VERSION`（与 `shotsnap.py` 的 `VERSION`、exe 版本资源、`CHANGELOG.md`、`dist/BUILD_INFO.json` 一致）。
-- Git 历史：`v1.0.0`（首次交付基线）→ `v1.1.0`（质量核查与正式交付）→ `v1.2.0`（全屏单屏拆分、标题版本号与功能说明）→ `v1.2.1`（功能说明加入作者署名与 MIT 许可证；署名拼写随后更正）→ `v1.2.2`（作者署名统一更正为 **默蠡（moli757）**，同步 exe、源码、文档与 GitHub 仓库）；流程见 [交付说明书第 6 章](docs/交付说明书.md) 与 [CHANGELOG.md](CHANGELOG.md)。
+- Git 历史：`v1.0.0`（首次交付基线）→ `v1.1.0`（质量核查与正式交付）→ `v1.2.0`（全屏单屏拆分、标题版本号与功能说明）→ `v1.2.1`（功能说明加入作者署名与 MIT 许可证；署名拼写随后更正）→ `v1.2.2`（作者署名统一更正为 **默蠡（moli757）**，同步 exe、源码、文档与 GitHub 仓库）→ `v1.2.3`（按评估报告优先修复 + 自签代码签名 + CI 门禁）；流程见 [交付说明书第 6 章](docs/交付说明书.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 许可证
 

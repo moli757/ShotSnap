@@ -34,6 +34,39 @@ def make_shot(pixels, w, h):
     return s.Shot(w, h, bytes(buf))
 
 
+class ErrorLogTests(unittest.TestCase):
+    def test_log_disabled_then_enabled_appends(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "sub", "shotsnap.log")
+            lg = s._ErrorLog()
+            lg.configure(False, path)
+            self.assertEqual(lg.error("should-not-write"), None)
+            self.assertFalse(os.path.exists(path))
+            lg.configure(True, path)
+            lg.error("boom")
+            lg.error("second", ValueError("bad value"))
+            self.assertTrue(os.path.isfile(path))
+            text = Path(path).read_text(encoding="utf-8")
+            self.assertIn("ERROR boom", text)
+            self.assertIn("ERROR second", text)
+            self.assertIn("ValueError: bad value", text)
+
+    def test_log_write_failure_is_silent(self):
+        lg = s._ErrorLog()
+        # path 指向一个“文件占位目录”导致 mkdir 失败 → 必须静默吞掉
+        with tempfile.TemporaryDirectory() as td:
+            blocker = os.path.join(td, "blocker")
+            Path(blocker).write_text("x")
+            lg.configure(True, os.path.join(blocker, "nested", "x.log"))
+            lg.error("ignored")  # 不应抛异常
+        self.assertTrue(True)
+
+    def test_default_log_path_shape(self):
+        p = s._default_log_path()
+        self.assertTrue(p.endswith("shotsnap.log"))
+        self.assertIn(os.path.basename(p), "shotsnap.log")
+
+
 class PngTests(unittest.TestCase):
     def test_roundtrip_crop_dim_and_scale(self):
         pixels = [
@@ -299,6 +332,43 @@ class ToolBackendTests(unittest.TestCase):
                     b.capture_tool("full", out)
                 self.assertIn("没有响应", str(ctx.exception))
 
+    def test_parse_args_delay_range_validated(self):
+        self.assertEqual(s.parse_args([]).delay, 0.0)
+        self.assertEqual(s.parse_args(["--delay", "5"]).delay, 5.0)
+        self.assertEqual(s.parse_args(["-d", "0"]).delay, 0.0)
+        self.assertEqual(s.parse_args(["--delay", "30"]).delay, 30.0)
+        with self.assertRaises(SystemExit) as ctx:
+            s.parse_args(["--delay", "-1"])
+        self.assertEqual(ctx.exception.code, 2)
+        with self.assertRaises(SystemExit):
+            s.parse_args(["--delay", "31"])
+        with self.assertRaises(SystemExit):
+            s.parse_args(["--delay", "abc"])
+
+    def test_validated_geometry_accepts_and_rejects(self):
+        self.assertEqual(s._validated_geometry("10,20 300x200"), (10, 20, 300, 200))
+        self.assertEqual(s._validated_geometry("  -10 , 20   30x40  "), (-10, 20, 30, 40))
+        self.assertEqual(s._validated_geometry("0,0 1x1"), (0, 0, 1, 1))
+        for bad in ("", "abc", "10,20", "10,20 0x200", "10 20 300x200",
+                    "10,20 300x0", "1e9,2 3x4", "10,20 999999999x4"):
+            self.assertIsNone(s._validated_geometry(bad), bad)
+
+    def test_capture_tool_invalid_slurp_geometry_errors(self):
+        b = self._backend({"grim", "slurp"})
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "a.png")
+
+            def fake_bad_geom(cmd, **kw):
+                if cmd[0].endswith("slurp"):
+                    return types.SimpleNamespace(returncode=0, stdout=b"garbage-not-a-geom\n", stderr=b"")
+                return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+            with mock.patch.object(s.subprocess, "run", side_effect=fake_bad_geom):
+                with self.assertRaises(s.CaptureError) as ctx:
+                    b.capture_tool("region", out)
+                self.assertIn("未识别出有效的框选区域", str(ctx.exception))
+            self.assertFalse(os.path.exists(out))
+
 
 class FakeNativeBackend:
     native = True
@@ -473,6 +543,25 @@ class GuiLogicTests(unittest.TestCase):
             finally:
                 app._on_close()
 
+    def test_full_monitor_enumeration_degraded_warns_user(self):
+        shot = make_shot([(1, 2, 3)] * 8, 4, 2)
+        with tempfile.TemporaryDirectory() as td:
+            app, root, _ = self._new_app(FakeNativeBackend(), td)
+            warns = []
+            try:
+                with mock.patch.object(s.messagebox, "showwarning",
+                                       side_effect=lambda *a, **k: warns.append(a)):
+                    # 显示器枚举降级（monitors_degraded=True）：只剩合成图时可给出可见提示
+                    app._finish_image(shot, "全屏", (0, 0, 4, 2), None, monitors_degraded=True)
+                self.assertTrue(os.path.isfile(app.last_path))
+                self.assertEqual(app.last_extra_paths, [])
+                self.assertEqual(len(warns), 1)
+                self.assertIn("多显示器信息不可用", warns[0][0])
+                self.assertIn("仅保存合成图", app.status_lbl.cget("text"))
+                self.assertEqual(app.status_lbl.cget("fg"), s.C_WARN)
+            finally:
+                app._on_close()
+
     def test_region_overlay_selection_offset_and_cancel(self):
         root = s.tk.Tk()
         root.withdraw()
@@ -558,10 +647,10 @@ class GuiLogicTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             app, root, _ = self._new_app(FakeNativeBackend(), td)
             try:
-                app._finish_image(shot, "全屏")
+                app._finish_image(shot, "当前窗口")
                 self.assertIsNotNone(app.last_path)
                 saved_before = app.last_path
-                self.assertIn("全屏截图已保存", app.status_lbl.cget("text"))
+                self.assertIn("当前窗口截图已保存", app.status_lbl.cget("text"))
                 # 用户取消另存为：不改变状态
                 with mock.patch.object(s.filedialog, "asksaveasfilename", return_value=""):
                     app._save_as()
@@ -611,6 +700,35 @@ class GuiLogicTests(unittest.TestCase):
                         mock.patch.object(s.messagebox, "askyesno", return_value=True):
                     app._save_as()
                 self.assertEqual(s.png_dimensions(os.path.join(td, "photo.png")), (2, 2))
+            finally:
+                app._on_close()
+
+    def test_save_as_confirms_overwrite_when_target_png_already_exists(self):
+        # 目标本身就是 .png 且已存在：不再走扩展名归一化分支，也必须先确认覆盖
+        shot = make_shot([(1, 2, 3)] * 4, 2, 2)
+        with tempfile.TemporaryDirectory() as td:
+            app, root, _ = self._new_app(FakeNativeBackend(), td)
+            try:
+                app._finish_image(shot, "区域")
+                last_before = app.last_path
+                self.assertIsNotNone(last_before)
+                target = os.path.join(td, "exists.png")
+                Path(target).write_bytes(b"keep")
+                # 拒绝覆盖 → 不写盘，内容保持原样
+                with mock.patch.object(s.filedialog, "asksaveasfilename", return_value=target), \
+                        mock.patch.object(s.messagebox, "askyesno", return_value=False) as ask:
+                    app._save_as()
+                self.assertTrue(ask.called)
+                self.assertIn("确认覆盖", ask.call_args[0][0])
+                self.assertIn(target, ask.call_args[0][1])
+                self.assertEqual(Path(target).read_bytes(), b"keep")
+                self.assertEqual(app.last_path, last_before)  # 状态不变，仍指向上次自动保存
+                # 同意覆盖 → 写入合法 PNG
+                with mock.patch.object(s.filedialog, "asksaveasfilename", return_value=target), \
+                        mock.patch.object(s.messagebox, "askyesno", return_value=True):
+                    app._save_as()
+                self.assertEqual(s.png_dimensions(target), (2, 2))
+                self.assertEqual(app.last_path, target)
             finally:
                 app._on_close()
 
